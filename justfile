@@ -27,7 +27,7 @@ fix:
     cargo fmt --all
 
 # Lint and test each supported feature combination.
-test: (test-features "--no-default-features") (test-features "--no-default-features --features uuid") (test-features "--no-default-features --features serde") (test-features "--no-default-features --features tracing") (test-features "--all-features")
+test: (test-features "--no-default-features") (test-features "--no-default-features --features uuid") (test-features "--no-default-features --features serde") (test-features "--no-default-features --features tracing") (test-features "--no-default-features --features audit") (test-features "--no-default-features --features testing") (test-features "--all-features")
 
 [private]
 test-features flags:
@@ -37,7 +37,7 @@ test-features flags:
 
 # Exercise transaction guards against a disposable PostgreSQL database.
 test-pg:
-    cargo nextest run --locked --all-features --test postgres_rls --run-ignored only
+    cargo nextest run --locked --all-features --test postgres_rls --test postgres_audit_testing --run-ignored only
 
 # Build the library with every feature enabled.
 build:

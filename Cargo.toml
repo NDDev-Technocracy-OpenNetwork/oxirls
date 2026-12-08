@@ -28,10 +28,13 @@ default = ["uuid"]
 uuid = ["dep:uuid"]
 serde = ["dep:serde", "uuid?/serde"]
 tracing = ["dep:tracing"]
+audit = ["serde", "dep:serde_json", "sqlx/json"]
+testing = ["audit"]
 
 [dependencies]
 futures-util = { version = "0.3.34", default-features = false, features = ["alloc"] }
 serde = { version = "1.0.229", features = ["derive"], optional = true }
+serde_json = { version = "1.0.157", optional = true }
 # The macros feature keeps Executor::describe compatible with downstream SQLx macro users.
 sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "macros"] }
 thiserror = "2.0.21"

@@ -16,7 +16,7 @@ pub use tenant::{TenantId, TenantKey};
 
 pub(crate) use tenant::validate_tenant_value;
 
-fn valid_identifier(identifier: &str) -> bool {
+pub(crate) fn valid_identifier(identifier: &str) -> bool {
     if identifier.len() > 63 {
         return false;
     }

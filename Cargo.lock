@@ -746,6 +746,7 @@ dependencies = [
  "futures-util",
  "proptest",
  "serde",
+ "serde_json",
  "sqlx",
  "thiserror",
  "tokio",

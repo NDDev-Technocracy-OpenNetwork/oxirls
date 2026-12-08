@@ -117,11 +117,84 @@ Only trusted application SQL should execute on a guard. SQL that resets
 roles, changes tenant settings, or controls transactions can invalidate the
 guard's assumptions.
 
+## Audit a deployed schema and query plan
+
+Enable `audit`. Run the catalog check with a connection that can read the
+catalogs for the configured schemas and roles. Audit database-specific role
+timeouts by supplying the exact values stored in PostgreSQL.
+
+```rust
+use oxirls::{RlsError, RlsPools};
+use oxirls::audit::{
+    catalog::{CatalogAuditConfig, audit_catalog},
+    explain::{PlanAuditOptions, explain_query_with},
+};
+use sqlx::{Arguments, PgPool, postgres::PgArguments};
+
+async fn audit(catalog: &PgPool, app: &RlsPools) -> Result<(), RlsError> {
+    let report = audit_catalog(catalog, &CatalogAuditConfig {
+        schemas: vec!["public".into()],
+        runtime_roles: vec!["app_login".into()],
+        ..Default::default()
+    }).await?;
+    report.assert_clean()?;
+
+    let mut args = PgArguments::default();
+    args.add(42_i64).map_err(sqlx::Error::Encode)?;
+    let plan = explain_query_with(
+        app, &11_i64, "SELECT total_cents FROM public.invoices WHERE id = $1",
+        args, &PlanAuditOptions { require_index_scan: true, ..Default::default() },
+    ).await?;
+    plan.assert_clean()
+}
+```
+
+Use `explain_role_query` for a room role and `analyze_explain_json` for saved
+plans. The live runner executes trusted application test SQL in a fresh
+read-only tenant guard and rolls it back. Pass values as parameters and omit
+embedded semicolons. Plan reports may contain predicates and bound values.
+Keep the live audit alongside your static migration or workspace linters. The
+tools require no dependency on each other.
+
+## Exercise isolation on a test database
+
+Enable `testing` in your test build. Seed at least one invoice for each of two
+tenants and use a fresh invoice ID for the insert probe. Use a direct PostgreSQL
+test pool with at least two connections for the pool hygiene check.
+
+```rust
+use oxirls::{RlsError, RlsPools, testing::{
+    IsolationScope, TableIsolationSpec, assert_pool_hygiene, assert_table_isolation,
+}};
+
+async fn check(pools: &RlsPools) -> Result<(), RlsError> {
+    let spec = TableIsolationSpec {
+        table: "public.invoices".into(),
+        insert_sql: "INSERT INTO public.invoices VALUES ($2::bigint, $1::bigint, 0)".into(),
+        select_tenants_sql: "SELECT tenant_id::text FROM public.invoices".into(),
+        update_sql: "UPDATE public.invoices SET total_cents = 0 WHERE tenant_id = $1::bigint".into(),
+        move_tenant_sql: Some("UPDATE public.invoices SET tenant_id = $1::bigint".into()),
+        delete_sql: "DELETE FROM public.invoices WHERE tenant_id = $1::bigint".into(),
+        append_only: false,
+    };
+    let scope = IsolationScope::Default;
+    assert_table_isolation(pools, scope, &spec, &11_i64, &22, "999").await?;
+    assert_pool_hygiene(pools, scope, &11_i64, &22).await
+}
+```
+
+For a modular monolith, pass `IsolationScope::Room` with the table's authorized
+role and, optionally, a different room role whose query should fail with
+SQLSTATE `42501`. The harness rolls back fixture writes and checks role and tenant
+state on the same PostgreSQL backend after transaction completion.
+
 ## Features
 
 - `uuid` adds `TenantId` support for non-nil UUIDs and is enabled by default.
 - `serde` adds serialization for tenant keys and configuration.
 - `tracing` records mode and scope kind without recording tenant or role values.
+- `audit` enables catalog and EXPLAIN plan reporting.
+- `testing` enables `audit` and live isolation and pool hygiene checks.
 
 ## Development
 
