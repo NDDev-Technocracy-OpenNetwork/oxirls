@@ -1,0 +1,17 @@
+name: Security
+
+on:
+  pull_request:
+    branches: [dev]
+  schedule:
+    - cron: "24 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    uses: NDDev-Technocracy-OpenNetwork/nddev-ci/.github/workflows/security.yml@8c8177ec5a43c49cb00602e11fafb62d41e9895d # v0.7.1
+    with:
+      license-policy: deny.toml

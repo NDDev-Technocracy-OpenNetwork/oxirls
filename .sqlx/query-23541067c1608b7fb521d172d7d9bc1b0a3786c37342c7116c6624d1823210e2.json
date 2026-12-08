@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT 42 AS \"answer!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "answer!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "23541067c1608b7fb521d172d7d9bc1b0a3786c37342c7116c6624d1823210e2"
+}

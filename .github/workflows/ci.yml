@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [dev]
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: NDDev-Technocracy-OpenNetwork/nddev-ci/.github/workflows/check.yml@8c8177ec5a43c49cb00602e11fafb62d41e9895d # v0.7.1
+    with:
+      mode: public-hosted
+      hosted-runner: ubuntu-24.04
+      setup: true
+      toolchains: rust
+      rust-components: clippy,rustfmt
+      tools: cargo-deny,cargo-nextest,cargo-shear,zizmor
+      tool-assets: .github/ci-tools.json
+
+  matrix:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025]
+    uses: NDDev-Technocracy-OpenNetwork/nddev-ci/.github/workflows/recipe.yml@8c8177ec5a43c49cb00602e11fafb62d41e9895d # v0.7.1
+    with:
+      mode: public-hosted
+      hosted-runner: ${{ matrix.runner }}
+      recipe: test
+      toolchains: rust
+      rust-components: clippy,rustfmt
+      tools: cargo-nextest
+
+  postgres:
+    name: PostgreSQL ${{ matrix.pg }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: ["18.7", "19.0"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.pg }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: oxirls_test_password
+          POSTGRES_DB: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: NDDev-Technocracy-OpenNetwork/nddev-ci/actions/prepare@8c8177ec5a43c49cb00602e11fafb62d41e9895d # v0.7.1
+        with:
+          managed: "false"
+          toolchains: rust
+          rust-components: clippy,rustfmt
+          tools: cargo-nextest
+      - name: Test PostgreSQL transaction isolation
+        id: test
+        run: just test-pg
+        env:
+          OXIRLS_TEST_ADMIN_URL: postgres://postgres:oxirls_test_password@127.0.0.1:5432/postgres
+          OXIRLS_TEST_PG_VERSION: ${{ matrix.pg }}
+      - uses: NDDev-Technocracy-OpenNetwork/nddev-ci/actions/complete@8c8177ec5a43c49cb00602e11fafb62d41e9895d # v0.7.1
+        if: always()
+        with:
+          status: ${{ job.status }}
+          project-outcome: ${{ steps.test.outcome }}
