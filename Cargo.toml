@@ -1,0 +1,44 @@
+[package]
+name = "oxirls"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+license = "Apache-2.0"
+repository = "https://github.com/NDDev-Technocracy-OpenNetwork/oxirls"
+homepage = "https://nddev.ai"
+documentation = "https://docs.rs/oxirls"
+description = "Compile-time type-safe PostgreSQL FORCE RLS and multi-tenant sqlx transaction guards with PgBouncer-safe SET LOCAL binding and EXPLAIN plan auditing, built by NDDev (https://nddev.ai)."
+keywords = ["postgres", "rls", "multi-tenant", "sqlx", "security"]
+categories = ["database", "asynchronous"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lints.rust]
+unsafe_code = "forbid"
+unreachable_pub = "warn"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+
+[features]
+default = ["uuid"]
+uuid = ["dep:uuid"]
+serde = ["dep:serde", "uuid?/serde"]
+tracing = ["dep:tracing"]
+
+[dependencies]
+futures-util = { version = "0.3.34", default-features = false, features = ["alloc"] }
+serde = { version = "1.0.229", features = ["derive"], optional = true }
+# The macros feature keeps Executor::describe compatible with downstream SQLx macro users.
+sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "macros"] }
+thiserror = "2.0.21"
+tracing = { version = "0.1.44", optional = true }
+uuid = { version = "1.29.3", optional = true }
+
+[dev-dependencies]
+proptest = "1.12.0"
+sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "macros", "runtime-tokio", "tls-rustls", "uuid"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "sync", "time"] }
