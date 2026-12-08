@@ -6,8 +6,14 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
+#[cfg(feature = "audit")]
+#[cfg_attr(docsrs, doc(cfg(feature = "audit")))]
+pub mod audit;
 pub mod core;
 pub mod pg;
+#[cfg(feature = "testing")]
+#[cfg_attr(docsrs, doc(cfg(feature = "testing")))]
+pub mod testing;
 
 pub use core::{
     DefaultScope, ExtraSetting, GucName, ReadOnly, ReadWrite, RlsConfig, RoleScope, Scope,

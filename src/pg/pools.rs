@@ -200,6 +200,46 @@ impl RlsPools {
         Ok((inner, value))
     }
 
+    #[cfg(feature = "testing")]
+    pub(crate) async fn begin_probe_tenant<'c>(
+        &self,
+        connection: &'c mut sqlx::PgConnection,
+        role: Option<&str>,
+        tenant: &str,
+    ) -> Result<TenantTx<'c, ProbeScope, ReadWrite>, RlsError> {
+        use sqlx::Connection;
+
+        let tenant = prologue::tenant_value(tenant)?;
+        let scope = ProbeScope(role.map(str::to_owned));
+        let inner = self
+            .begin_bound(
+                connection.begin_with(ReadWrite::BEGIN_SQL),
+                scope.0.as_deref(),
+                Some(&tenant),
+            )
+            .await?;
+        Ok(TenantTx::new(inner, scope, tenant, self.config.clone()))
+    }
+
+    #[cfg(feature = "testing")]
+    pub(crate) async fn begin_probe_system<'c>(
+        &self,
+        connection: &'c mut sqlx::PgConnection,
+        role: Option<&str>,
+    ) -> Result<SystemTx<'c, ProbeScope, ReadWrite>, RlsError> {
+        use sqlx::Connection;
+
+        let scope = ProbeScope(role.map(str::to_owned));
+        let inner = self
+            .begin_bound(
+                connection.begin_with(ReadWrite::BEGIN_SQL),
+                scope.0.as_deref(),
+                None,
+            )
+            .await?;
+        Ok(SystemTx::new(inner, scope, self.config.clone()))
+    }
+
     #[cfg_attr(feature = "tracing", tracing::instrument(
         name = "oxirls.begin",
         skip_all,
@@ -210,17 +250,33 @@ impl RlsPools {
         role: Option<&str>,
         tenant: Option<&str>,
     ) -> Result<Transaction<'static, Postgres>, RlsError> {
-        prologue::validate(&self.config, role)?;
         let pool = if M::IS_READ_ONLY {
             self.read_pool()
         } else {
             self.write_pool()
         };
-        let mut inner = pool.begin_with(M::BEGIN_SQL).await?;
+        self.begin_bound(pool.begin_with(M::BEGIN_SQL), role, tenant)
+            .await
+    }
+
+    async fn begin_bound<'c>(
+        &self,
+        begin: impl Future<Output = Result<Transaction<'c, Postgres>, sqlx::Error>>,
+        role: Option<&str>,
+        tenant: Option<&str>,
+    ) -> Result<Transaction<'c, Postgres>, RlsError> {
+        prologue::validate(&self.config, role)?;
+        let mut inner = begin.await?;
         prologue::apply(&mut inner, &self.config, role, tenant).await?;
         Ok(inner)
     }
 }
+
+#[cfg(feature = "testing")]
+pub(crate) struct ProbeScope(Option<String>);
+
+#[cfg(feature = "testing")]
+impl Scope for ProbeScope {}
 
 async fn check_pool(name: &'static str, pool: &PgPool) -> Result<(), RlsError> {
     sqlx::query("SELECT 1")

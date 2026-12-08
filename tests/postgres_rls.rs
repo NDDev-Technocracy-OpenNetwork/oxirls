@@ -1,24 +1,16 @@
 //! Integration tests against a dedicated PostgreSQL service.
 
-use std::{
-    borrow::Cow,
-    error::Error,
-    str::FromStr,
-    time::{SystemTime, UNIX_EPOCH},
-};
+mod common;
+
+use std::borrow::Cow;
+
+use common::{Fixture, TestResult, with_fixture};
 
 use oxirls::{
     ExtraSetting, GucName, RlsConfig, RlsError, RlsPools, RoleScope, Scope, TenantId, TenantKey,
     ValidationError,
 };
-use sqlx::{
-    Connection, PgConnection, PgPool, Postgres, QueryBuilder,
-    postgres::{PgConnectOptions, PgPoolOptions},
-};
-
-type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
-
-const PASSWORD: &str = "fixture_password";
+use sqlx::{PgPool, postgres::PgPoolOptions};
 const TENANT_A: i64 = 11;
 const TENANT_B: i64 = 22;
 
@@ -48,36 +40,7 @@ impl RoleScope for TestRole {
     }
 }
 
-/// Disposable roles and databases receive names unique to the test run.
-struct Fixture {
-    admin: PgConnectOptions,
-    database: String,
-    single: String,
-    reader: String,
-    login: String,
-    orders: String,
-    billing: String,
-    blocked: String,
-    bypass: String,
-}
-
 impl Fixture {
-    fn new(admin: PgConnectOptions) -> TestResult<Self> {
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-        let prefix = format!("oxr_{:x}_{nonce:x}", std::process::id());
-        Ok(Self {
-            admin,
-            database: prefix.clone(),
-            single: format!("{prefix}_single"),
-            reader: format!("{prefix}_reader"),
-            login: format!("{prefix}_login"),
-            orders: format!("{prefix}_orders"),
-            billing: format!("{prefix}_billing"),
-            blocked: format!("{prefix}_blocked"),
-            bypass: format!("{prefix}_bypass"),
-        })
-    }
-
     fn orders(&self) -> Orders {
         Orders(self.orders.clone())
     }
@@ -85,160 +48,6 @@ impl Fixture {
     fn billing(&self) -> Billing {
         Billing(self.billing.clone())
     }
-
-    async fn create_database(&self) -> TestResult {
-        let mut admin = PgConnection::connect_with(&self.admin).await?;
-        let version: String = sqlx::query_scalar("SHOW server_version")
-            .fetch_one(&mut admin)
-            .await?;
-        eprintln!("PostgreSQL server: {version}");
-        if let Ok(expected) = std::env::var("OXIRLS_TEST_PG_VERSION") {
-            assert_eq!(version.split_whitespace().next(), Some(expected.as_str()));
-        }
-        identifier_ddl(&mut admin, "CREATE DATABASE ", &self.database, "").await
-    }
-
-    async fn install_schema(&self) -> TestResult {
-        let mut admin =
-            PgConnection::connect_with(&self.admin.clone().database(&self.database)).await?;
-        let mut tx = admin.begin().await?;
-        for role in [
-            &self.single,
-            &self.reader,
-            &self.login,
-            &self.blocked,
-            &self.bypass,
-        ] {
-            identifier_ddl(
-                &mut tx,
-                "CREATE ROLE ",
-                role,
-                " LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'fixture_password'",
-            )
-            .await?;
-        }
-        identifier_ddl(&mut tx, "ALTER ROLE ", &self.bypass, " BYPASSRLS").await?;
-        for role in [&self.orders, &self.billing] {
-            identifier_ddl(
-                &mut tx,
-                "CREATE ROLE ",
-                role,
-                " NOLOGIN NOSUPERUSER NOBYPASSRLS",
-            )
-            .await?;
-            membership(
-                &mut tx,
-                role,
-                &self.login,
-                " WITH INHERIT FALSE, SET TRUE, ADMIN FALSE",
-            )
-            .await?;
-        }
-        membership(
-            &mut tx,
-            &self.orders,
-            &self.blocked,
-            " WITH INHERIT FALSE, SET FALSE, ADMIN FALSE",
-        )
-        .await?;
-
-        sqlx::raw_sql(include_str!("postgres_schema.sql"))
-            .execute(&mut *tx)
-            .await?;
-
-        for (command, role) in [
-            ("GRANT USAGE ON SCHEMA orders TO ", &self.orders),
-            ("GRANT USAGE ON SCHEMA billing TO ", &self.billing),
-            (
-                "GRANT SELECT, INSERT, UPDATE, DELETE ON orders.entries TO ",
-                &self.orders,
-            ),
-            (
-                "GRANT SELECT, INSERT, UPDATE, DELETE ON billing.entries TO ",
-                &self.billing,
-            ),
-            (
-                "GRANT SELECT, INSERT, UPDATE, DELETE ON public.entries TO ",
-                &self.single,
-            ),
-            (
-                "GRANT SELECT, INSERT, UPDATE, DELETE ON public.entries TO ",
-                &self.reader,
-            ),
-        ] {
-            identifier_ddl(&mut tx, command, role, "").await?;
-        }
-        tx.commit().await?;
-        Ok(())
-    }
-
-    async fn cleanup(&self, roles_installed: bool) -> TestResult {
-        let mut admin = PgConnection::connect_with(&self.admin).await?;
-        identifier_ddl(
-            &mut admin,
-            "DROP DATABASE ",
-            &self.database,
-            " WITH (FORCE)",
-        )
-        .await?;
-        if roles_installed {
-            let mut tx = admin.begin().await?;
-            for role in [
-                &self.single,
-                &self.reader,
-                &self.login,
-                &self.blocked,
-                &self.bypass,
-                &self.orders,
-                &self.billing,
-            ] {
-                identifier_ddl(&mut tx, "DROP ROLE ", role, "").await?;
-            }
-            tx.commit().await?;
-        }
-        Ok(())
-    }
-
-    async fn pool(&self, role: &str, max_connections: u32) -> TestResult<PgPool> {
-        Ok(PgPoolOptions::new()
-            .max_connections(max_connections)
-            .connect_with(
-                self.admin
-                    .clone()
-                    .database(&self.database)
-                    .username(role)
-                    .password(PASSWORD),
-            )
-            .await?)
-    }
-}
-
-async fn identifier_ddl(
-    connection: &mut PgConnection,
-    prefix: &'static str,
-    name: &str,
-    suffix: &'static str,
-) -> TestResult {
-    // DDL identifiers cannot be parameters. Only fixture-generated identifiers enter here.
-    oxirls::validate_role_name(name)?;
-    let mut query = QueryBuilder::<Postgres>::new(prefix);
-    query.push(name).push(suffix);
-    query.build().execute(connection).await?;
-    Ok(())
-}
-
-async fn membership(
-    connection: &mut PgConnection,
-    role: &str,
-    member: &str,
-    options: &'static str,
-) -> TestResult {
-    oxirls::validate_role_name(role)?;
-    oxirls::validate_role_name(member)?;
-    let mut query = QueryBuilder::<Postgres>::new("GRANT ");
-    query.push(role).push(" TO ").push(member).push(options);
-    query.build().execute(connection).await?;
-    Ok(())
 }
 
 fn state(error: impl Into<RlsError>, code: &str) {
@@ -736,36 +545,181 @@ async fn validation_runs_before_pool_acquisition() -> TestResult {
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL server, run just test-pg"]
 async fn postgres_rls_on_real_server() -> TestResult {
-    let admin_url = std::env::var("OXIRLS_TEST_ADMIN_URL")?;
-    let fixture = std::sync::Arc::new(Fixture::new(PgConnectOptions::from_str(&admin_url)?)?);
-    fixture.create_database().await?;
-    if let Err(error) = fixture.install_schema().await {
-        fixture.cleanup(false).await?;
-        return Err(error);
-    }
-
-    let test_fixture = fixture.clone();
-    let run = tokio::spawn(async move {
-        let fixture = &test_fixture;
-        single_role(fixture).await?;
-        room_roles_and_savepoints(fixture).await?;
-        denied_roles_and_atomic_settings(fixture).await?;
-        read_routing_and_runtime_role(fixture).await?;
-        session_role_and_concurrency(fixture).await
+    with_fixture(|fixture| async move {
+        single_role(&fixture).await?;
+        room_roles_and_savepoints(&fixture).await?;
+        denied_roles_and_atomic_settings(&fixture).await?;
+        read_routing_and_runtime_role(&fixture).await?;
+        session_role_and_concurrency(&fixture).await
     })
-    .await;
-    let cleanup = fixture.cleanup(true).await;
-    match run {
-        Ok(result) => {
-            result?;
-            cleanup
-        }
-        Err(join) if join.is_panic() => {
-            if let Err(error) = cleanup {
-                eprintln!("fixture cleanup failed: {error}");
-            }
-            std::panic::resume_unwind(join.into_panic());
-        }
-        Err(join) => Err(join.into()),
-    }
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL server, run just test-pg"]
+async fn nested_switched_savepoints_restore_their_immediate_parent() -> TestResult {
+    with_fixture(|fixture| async move {
+        let pools = RlsPools::new(fixture.pool(&fixture.login, 1).await?);
+        let mut outer = pools.begin_role_write(fixture.orders(), &TENANT_A).await?;
+        let original = context(&mut outer).await?;
+        let mut first = outer
+            .savepoint()
+            .await?
+            .switch_scope(fixture.billing(), &TENANT_B)
+            .await?;
+        let first_context = context(&mut first).await?;
+        assert_eq!(
+            (&first_context.1, first_context.3.as_deref()),
+            (&fixture.billing, Some("22"))
+        );
+        let mut second = first
+            .savepoint()
+            .await?
+            .switch_scope(fixture.orders(), &33_i64)
+            .await?;
+        let second_context = context(&mut second).await?;
+        assert_eq!(
+            (&second_context.1, second_context.3.as_deref()),
+            (&fixture.orders, Some("33"))
+        );
+        assert_eq!(second_context.0, original.0);
+        second.commit().await?;
+        assert_eq!(context(&mut first).await?, first_context);
+        first.commit().await?;
+        assert_eq!(context(&mut outer).await?, original);
+        outer.commit().await?;
+        assert_clean(pools.write_pool(), &fixture.login, original.0).await
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL server, run just test-pg"]
+async fn repeated_switches_restore_the_original_savepoint_parent() -> TestResult {
+    with_fixture(|fixture| async move {
+        let pools = RlsPools::new(fixture.pool(&fixture.login, 1).await?);
+        let mut outer = pools.begin_tenant_write(&TENANT_A).await?;
+        let original = context(&mut outer).await?;
+        let mut changed = outer
+            .savepoint()
+            .await?
+            .switch_scope(fixture.billing(), &TENANT_B)
+            .await?;
+        let switched = context(&mut changed).await?;
+        assert_eq!(
+            (&switched.1, switched.3.as_deref()),
+            (&fixture.billing, Some("22"))
+        );
+        let mut changed = changed.switch_scope(fixture.orders(), &33_i64).await?;
+        let switched = context(&mut changed).await?;
+        assert_eq!(
+            (&switched.1, switched.3.as_deref()),
+            (&fixture.orders, Some("33"))
+        );
+        assert_eq!(switched.0, original.0);
+        changed.commit().await?;
+        assert_eq!(context(&mut outer).await?, original);
+        outer.rollback().await?;
+        assert_clean(pools.write_pool(), &fixture.login, original.0).await
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL server, run just test-pg"]
+async fn failed_switch_discards_prior_savepoint_and_transaction_writes() -> TestResult {
+    with_fixture(|fixture| async move {
+        let pools = RlsPools::new(fixture.pool(&fixture.login, 1).await?);
+        let mut outer = pools.begin_role_write(fixture.orders(), &TENANT_A).await?;
+        let original = context(&mut outer).await?;
+        let mut changed = outer.savepoint().await?;
+        sqlx::query("INSERT INTO orders.entries VALUES (201, 11, 'before switch')")
+            .execute(&mut changed)
+            .await?;
+        let missing = || TestRole(format!("{}_absent", fixture.database));
+        state(
+            changed
+                .switch_scope(missing(), &TENANT_B)
+                .await
+                .unwrap_err(),
+            "22023",
+        );
+        assert_eq!(context(&mut outer).await?, original);
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM orders.entries WHERE id = 201")
+            .fetch_one(&mut outer)
+            .await?;
+        assert_eq!(count, 0);
+
+        sqlx::query("INSERT INTO orders.entries VALUES (202, 11, 'before root switch')")
+            .execute(&mut outer)
+            .await?;
+        state(
+            outer.switch_scope(missing(), &TENANT_B).await.unwrap_err(),
+            "22023",
+        );
+        assert_clean(pools.write_pool(), &fixture.login, original.0).await?;
+
+        let mut fresh = pools.begin_role_read(fixture.orders(), &TENANT_A).await?;
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM orders.entries WHERE id IN (201, 202)")
+                .fetch_one(&mut fresh)
+                .await?;
+        assert_eq!(count, 0);
+        fresh.rollback().await?;
+        assert_clean(pools.write_pool(), &fixture.login, original.0).await
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL server, run just test-pg"]
+async fn denied_role_restoration_rolls_back_before_savepoint_release() -> TestResult {
+    with_fixture(|fixture| async move {
+        let pools = RlsPools::new(fixture.pool(&fixture.login, 1).await?);
+        let mut outer = pools.begin_role_write(fixture.orders(), &TENANT_A).await?;
+        let original = context(&mut outer).await?;
+        let mut switched = outer
+            .savepoint()
+            .await?
+            .switch_scope(fixture.billing(), &TENANT_B)
+            .await?;
+        sqlx::query("INSERT INTO billing.entries VALUES (203, 22, 'before restore')")
+            .execute(&mut switched)
+            .await?;
+
+        let mut admin = fixture.admin_connection().await?;
+        oxirls::validate_role_name(&fixture.login)?;
+        let revoke_from = format!(" FROM {}", fixture.login);
+        common::identifier_ddl(
+            &mut admin,
+            "REVOKE SET OPTION FOR ",
+            &fixture.orders,
+            &revoke_from,
+        )
+        .await?;
+        // Touch the catalog on the active backend to consume membership invalidations.
+        let can_restore: bool = sqlx::query_scalar(
+            "SELECT pg_has_role(session_user, rolname, 'SET')
+             FROM pg_catalog.pg_roles WHERE rolname::text = $1",
+        )
+        .bind(&fixture.orders)
+        .persistent(false)
+        .fetch_one(&mut switched)
+        .await?;
+        assert!(!can_restore);
+        state(switched.commit().await.unwrap_err(), "42501");
+        assert_eq!(context(&mut outer).await?, original);
+        // Commit the outer transaction to prove the failed savepoint was rolled back.
+        outer.commit().await?;
+        assert_clean(pools.write_pool(), &fixture.login, original.0).await?;
+
+        let mut fresh = pools.begin_role_read(fixture.billing(), &TENANT_B).await?;
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM billing.entries WHERE id = 203")
+            .fetch_one(&mut fresh)
+            .await?;
+        assert_eq!(count, 0);
+        fresh.rollback().await?;
+        assert_clean(pools.write_pool(), &fixture.login, original.0).await
+    })
+    .await
 }

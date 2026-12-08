@@ -25,6 +25,18 @@ pub enum RlsError {
         /// PostgreSQL reported `rolbypassrls`.
         bypasses_rls: bool,
     },
+    /// A catalog audit rejected its configuration or found violations.
+    #[cfg(feature = "audit")]
+    #[error(transparent)]
+    CatalogAudit(#[from] crate::audit::catalog::CatalogAuditError),
+    /// A plan audit rejected its input or found violations.
+    #[cfg(feature = "audit")]
+    #[error(transparent)]
+    PlanAudit(#[from] crate::audit::explain::PlanAuditError),
+    /// A live isolation or pool hygiene assertion failed.
+    #[cfg(feature = "testing")]
+    #[error(transparent)]
+    Isolation(#[from] crate::testing::IsolationError),
     /// A pool could not complete its health check.
     #[error("{pool} pool health check failed")]
     HealthCheckFailed {
