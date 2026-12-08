@@ -385,9 +385,6 @@ pub async fn explain_role_query<S: RoleScope, T: TenantId + ?Sized>(
     explain_in_tx(tx, statement, arguments, options).await
 }
 
-/// Alias for the parameterized default-scope entry point.
-pub use explain_query_with as explain_tenant_query;
-
 fn explain_statement(sql: &str, options: &PlanAuditOptions) -> Result<String, PlanAuditError> {
     options.validate()?;
     let sql = sql.trim();

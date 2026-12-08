@@ -306,7 +306,7 @@ struct Relation {
     rls: bool,
     force_rls: bool,
     policy: bool,
-    invoker: bool,
+    reloptions: Option<Vec<String>>,
     default_partition: bool,
 }
 
@@ -322,8 +322,7 @@ async fn audit_relations(
                 (c.relispartition OR EXISTS (
                     SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid
                 )) AS policy,
-                COALESCE(c.reloptions && ARRAY['security_invoker=true', 'security_invoker=on'],
-                         false) AS invoker,
+                c.reloptions,
                 COALESCE(pt.partdefid <> 0, false) AS default_partition
          FROM pg_catalog.pg_class c
          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -347,7 +346,7 @@ async fn audit_relations(
             }
             "v" => {
                 report.views_checked += 1;
-                if !relation.invoker {
+                if !has_security_invoker(relation.reloptions.as_deref().unwrap_or_default()) {
                     findings.push(CatalogFinding::ViewMissingSecurityInvoker(relation.name));
                 }
             }
@@ -359,6 +358,22 @@ async fn audit_relations(
         }
     }
     Ok(())
+}
+
+fn has_security_invoker(reloptions: &[String]) -> bool {
+    reloptions
+        .iter()
+        .rev()
+        .find_map(|option| option.strip_prefix("security_invoker="))
+        .is_some_and(|value| {
+            matches!(
+                value
+                    .trim_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c'])
+                    .to_ascii_lowercase()
+                    .as_str(),
+                "t" | "tr" | "tru" | "true" | "y" | "ye" | "yes" | "on" | "1"
+            )
+        })
 }
 
 fn audit_table(
@@ -495,6 +510,39 @@ async fn audit_roles(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognizes_postgresql_security_invoker_options() {
+        for value in [
+            "t",
+            "tr",
+            "tru",
+            "true",
+            "y",
+            "ye",
+            "yes",
+            "on",
+            "1",
+            "TrUe",
+            " \tYES\x0b",
+        ] {
+            assert!(
+                has_security_invoker(&[format!("security_invoker={value}")]),
+                "{value:?}"
+            );
+        }
+        for value in ["", "0", "false", "off", "n", "o", " OFF ", "invalid"] {
+            assert!(
+                !has_security_invoker(&[format!("security_invoker={value}")]),
+                "{value:?}"
+            );
+        }
+        assert!(!has_security_invoker(&[]));
+        assert!(!has_security_invoker(&["security_barrier=true".into()]));
+        assert!(!has_security_invoker(&[
+            "security_invoker_extra=true".into()
+        ]));
+    }
 
     #[test]
     fn validates_configuration_and_defaults() {

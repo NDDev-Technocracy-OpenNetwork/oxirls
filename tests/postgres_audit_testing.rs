@@ -63,7 +63,8 @@ async fn catalog_finds_each_violation_and_passes_after_repairs() -> TestResult {
             CREATE POLICY no_rls_policy ON orders.no_rls USING (tenant = 11);
             CREATE TABLE orders.migrations (version integer);
 
-            CREATE VIEW orders.invoice_view AS SELECT id FROM orders.entries;
+            CREATE VIEW orders.invoice_view WITH (security_invoker = false) AS
+                SELECT id FROM orders.entries;
             CREATE MATERIALIZED VIEW orders.invoice_cache AS SELECT id FROM orders.entries;
             CREATE FOREIGN DATA WRAPPER fixture_fdw NO HANDLER;
             CREATE SERVER fixture_server FOREIGN DATA WRAPPER fixture_fdw;
@@ -196,7 +197,7 @@ async fn catalog_finds_each_violation_and_passes_after_repairs() -> TestResult {
             ALTER TABLE orders.no_force FORCE ROW LEVEL SECURITY;
             ALTER TABLE orders.no_rls ENABLE ROW LEVEL SECURITY;
             CREATE POLICY no_policy ON orders.no_policy USING (tenant = 11);
-            ALTER VIEW orders.invoice_view SET (security_invoker = true);
+            ALTER VIEW orders.invoice_view SET (security_invoker = 1);
             DROP MATERIALIZED VIEW orders.invoice_cache;
             DROP FOREIGN TABLE orders.remote_invoice;
             DROP TABLE orders.partitioned_default;
@@ -230,6 +231,11 @@ async fn catalog_finds_each_violation_and_passes_after_repairs() -> TestResult {
         let report = audit_catalog(&catalog, &config).await?;
         assert!(report.is_clean(), "{:#?}", report.findings);
         report.assert_clean()?;
+        sqlx::query("ALTER VIEW orders.invoice_view SET (security_invoker = 'TrUe')")
+            .execute(&mut admin)
+            .await?;
+        let report = audit_catalog(&catalog, &config).await?;
+        assert!(report.is_clean(), "{:#?}", report.findings);
         catalog.close().await;
         Ok(())
     })
@@ -380,6 +386,25 @@ async fn isolation_and_pool_hygiene_cover_single_role_rooms_and_a_leaky_policy()
                 .await?;
             assert_pool_hygiene(pools, scope, &TENANT_A, &TENANT_B).await?;
         }
+
+        let mut no_op = entries("public.entries");
+        no_op.insert_sql = "INSERT INTO public.entries
+            SELECT $2::bigint, $1::bigint, 'probe'
+            WHERE NULLIF(current_setting('app.tenant_id', true), '') IS NOT NULL"
+            .into();
+        let error = assert_table_isolation(
+            &single,
+            IsolationScope::Default,
+            &no_op,
+            &TENANT_A,
+            &TENANT_B,
+            "301",
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(error, RlsError::Isolation(IsolationError::Probe {
+            operation: "INSERT", expected: "SQLSTATE 42501", observed, ..
+        }) if observed == "a successful query with 0 affected rows"));
 
         let mut admin = fixture.admin_connection().await?;
         identifier_ddl(

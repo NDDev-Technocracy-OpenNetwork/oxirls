@@ -178,14 +178,7 @@ pub async fn assert_table_isolation<T: TenantId + ?Sized>(
             )
             .await?;
         }
-        assert_insert(
-            spec,
-            connection,
-            &tenants[1],
-            new_row_key,
-            WriteExpectation::Denied,
-        )
-        .await
+        assert_insert_denied(spec, connection, &tenants[1], new_row_key).await
     }
     .await;
     a.rollback().await?;
@@ -217,14 +210,7 @@ pub async fn assert_table_isolation<T: TenantId + ?Sized>(
         }
         for tenant in &tenants {
             assert_hidden_writes(spec, connection, tenant, true).await?;
-            assert_insert(
-                spec,
-                connection,
-                tenant,
-                new_row_key,
-                WriteExpectation::Hidden { allow_denied: true },
-            )
-            .await?;
+            assert_insert_denied(spec, connection, tenant, new_row_key).await?;
         }
         Ok::<(), RlsError>(())
     }
@@ -401,12 +387,11 @@ async fn assert_hidden_writes(
     Ok(())
 }
 
-async fn assert_insert(
+async fn assert_insert_denied(
     spec: &TableIsolationSpec,
     connection: &mut PgConnection,
     tenant: &str,
     key: &str,
-    expectation: WriteExpectation,
 ) -> Result<(), RlsError> {
     assert_write(
         spec,
@@ -416,7 +401,7 @@ async fn assert_insert(
             sql: &spec.insert_sql,
             tenant,
             key: Some(key),
-            expectation,
+            expectation: WriteExpectation::Denied,
         },
     )
     .await
