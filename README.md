@@ -98,8 +98,8 @@ read-only, and room-scoped transactions. Your application authenticates
 callers and chooses the authorized tenant and room. PostgreSQL enforces grants,
 row policies, and read-only mode. Review the pool login, selected room roles,
 their memberships, and RLS policies with those responsibilities in mind.
-Startup verification checks the connected role for superuser and `BYPASSRLS`;
-it cannot certify grants, policies, or other roles in the database.
+Startup verification checks the connected role for superuser and `BYPASSRLS`.
+Review grants, policies, and other database roles separately.
 
 Use `NULLIF(current_setting('app.tenant_id', true), '')` for policies that should
 fail closed when a guard has no tenant. PostgreSQL can retain an empty custom
@@ -107,8 +107,8 @@ setting after a local value resets. Explicit system guards mask the configured
 tenant setting with an empty value for their transaction.
 
 Bindings are applied in one parameterized statement after `BEGIN`, with
-transaction-local settings and no retained prepared statement for the
-prologue. SQLx can make a separate protocol trip to prepare the statement.
+transaction-local settings and an unnamed prepared statement. SQLx can make
+a separate protocol trip to prepare the statement.
 For PgBouncer in transaction pooling mode, configure prepared statement
 support for application queries or disable persistence on those queries.
 

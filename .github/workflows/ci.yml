@@ -48,7 +48,7 @@ jobs:
         image: postgres:${{ matrix.pg }}
         env:
           POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: oxirls_test_password
+          POSTGRES_PASSWORD: ${{ format('fixture-{0}-{1}', github.run_id, github.run_attempt) }}
           POSTGRES_DB: postgres
         ports: ["5432:5432"]
         options: >-
@@ -67,10 +67,12 @@ jobs:
         id: test
         run: just test-pg
         env:
-          OXIRLS_TEST_ADMIN_URL: postgres://postgres:oxirls_test_password@127.0.0.1:5432/postgres
+          OXIRLS_TEST_ADMIN_URL: postgres://postgres@127.0.0.1:5432/postgres
+          PGPASSWORD: ${{ format('fixture-{0}-{1}', github.run_id, github.run_attempt) }}
           OXIRLS_TEST_PG_VERSION: ${{ matrix.pg }}
       - uses: NDDev-Technocracy-OpenNetwork/nddev-ci/actions/complete@8c8177ec5a43c49cb00602e11fafb62d41e9895d # v0.7.1
         if: always()
         with:
           status: ${{ job.status }}
+          task: postgres integration
           project-outcome: ${{ steps.test.outcome }}
