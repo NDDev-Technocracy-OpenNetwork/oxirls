@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   check:
-    uses: NDDev-Technocracy-OpenNetwork/nddev-ci/.github/workflows/check.yml@8c8177ec5a43c49cb00602e11fafb62d41e9895d # v0.7.1
+    uses: NDDev-Technocracy-OpenNetwork/nddev-ci/.github/workflows/check.yml@096e95d281017590d46b20813b13856fc7bfd805 # v0.7.2
     with:
       mode: public-hosted
       hosted-runner: ubuntu-24.04
@@ -27,7 +27,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025]
-    uses: NDDev-Technocracy-OpenNetwork/nddev-ci/.github/workflows/recipe.yml@8c8177ec5a43c49cb00602e11fafb62d41e9895d # v0.7.1
+    uses: NDDev-Technocracy-OpenNetwork/nddev-ci/.github/workflows/recipe.yml@096e95d281017590d46b20813b13856fc7bfd805 # v0.7.2
     with:
       mode: public-hosted
       hosted-runner: ${{ matrix.runner }}
@@ -57,7 +57,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
-      - uses: NDDev-Technocracy-OpenNetwork/nddev-ci/actions/prepare@8c8177ec5a43c49cb00602e11fafb62d41e9895d # v0.7.1
+      - uses: NDDev-Technocracy-OpenNetwork/nddev-ci/actions/prepare@096e95d281017590d46b20813b13856fc7bfd805 # v0.7.2
         with:
           managed: "false"
           toolchains: rust
@@ -70,7 +70,7 @@ jobs:
           OXIRLS_TEST_ADMIN_URL: postgres://postgres@127.0.0.1:5432/postgres
           PGPASSWORD: ${{ format('fixture-{0}-{1}', github.run_id, github.run_attempt) }}
           OXIRLS_TEST_PG_VERSION: ${{ matrix.pg }}
-      - uses: NDDev-Technocracy-OpenNetwork/nddev-ci/actions/complete@8c8177ec5a43c49cb00602e11fafb62d41e9895d # v0.7.1
+      - uses: NDDev-Technocracy-OpenNetwork/nddev-ci/actions/complete@096e95d281017590d46b20813b13856fc7bfd805 # v0.7.2
         if: always()
         with:
           status: ${{ job.status }}

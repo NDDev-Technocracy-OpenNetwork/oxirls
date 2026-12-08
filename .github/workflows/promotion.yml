@@ -21,7 +21,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    uses: NDDev-Technocracy-OpenNetwork/nddev-ci/.github/workflows/promote.yml@8c8177ec5a43c49cb00602e11fafb62d41e9895d # v0.7.1
+    uses: NDDev-Technocracy-OpenNetwork/nddev-ci/.github/workflows/promote.yml@096e95d281017590d46b20813b13856fc7bfd805 # v0.7.2
     with:
       check-workflow: ci.yml
     secrets: inherit # zizmor: ignore[secrets-inherit]
